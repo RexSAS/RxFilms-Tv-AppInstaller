@@ -52,6 +52,9 @@ interface ServerRepository {
 	suspend fun deleteServer(server: UUID): Boolean
 
 	companion object {
+		/** Used when no server has been saved yet. */
+		const val DEFAULT_SERVER = "https://rxfilms.rxsas.it"
+
 		val minimumServerVersion = Jellyfin.minimumVersion.copy(build = null)
 		val recommendedServerVersion = Jellyfin.apiVersion.copy(build = null)
 

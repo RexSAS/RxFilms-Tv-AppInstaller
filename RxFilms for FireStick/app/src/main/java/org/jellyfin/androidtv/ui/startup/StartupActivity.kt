@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.flowWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.work.WorkManager
 import androidx.work.await
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.androidtv.R
+import org.jellyfin.androidtv.auth.model.Server
+import org.jellyfin.androidtv.auth.repository.ServerRepository
 import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.auth.repository.SessionRepositoryState
 import org.jellyfin.androidtv.auth.repository.UserRepository
@@ -40,6 +44,7 @@ import org.jellyfin.androidtv.ui.itemhandling.ItemLauncher
 import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.ui.playback.MediaManager
+import org.jellyfin.androidtv.ui.startup.fragment.ConnectionCheckFragment
 import org.jellyfin.androidtv.ui.startup.fragment.SelectServerFragment
 import org.jellyfin.androidtv.ui.startup.fragment.ServerFragment
 import org.jellyfin.androidtv.ui.startup.fragment.SplashFragment
@@ -54,12 +59,18 @@ import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import timber.log.Timber
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 class StartupActivity : FragmentActivity() {
 	companion object {
 		const val EXTRA_ITEM_ID = "ItemId"
 		const val EXTRA_ITEM_IS_USER_VIEW = "ItemIsUserView"
 		const val EXTRA_HIDE_SPLASH = "HideSplash"
+
+		private val PRESET_SERVER_TIMEOUT = 20.seconds
+
+		// Once per app run: restoring again after "switch user" would sign the last user straight back in
+		private var sessionRestored = false
 	}
 
 	private val startupViewModel: StartupViewModel by viewModel()
@@ -87,7 +98,8 @@ class StartupActivity : FragmentActivity() {
 		} else {
 			// The foreground event fired before this permission could be granted on first launch
 			WireGuardTunnel.setEnabled(this, true)
-			onPermissionsGranted()
+			if (WireGuardTunnel.isInstalled(this)) showConnectionCheck()
+			else openSession()
 		}
 	}
 
@@ -105,6 +117,11 @@ class StartupActivity : FragmentActivity() {
 
 		if (!intent.getBooleanExtra(EXTRA_HIDE_SPLASH, false)) showSplash()
 
+		requestPermissions()
+	}
+
+	/** Every answer starts a new connection check, so "Try again" uses this too when tunnel control is missing. */
+	fun requestPermissions() {
 		// Ensure basic permissions
 		val permissions = arrayOf(Manifest.permission.INTERNET, Manifest.permission.ACCESS_NETWORK_STATE)
 		networkPermissionsRequester.launch(
@@ -118,7 +135,26 @@ class StartupActivity : FragmentActivity() {
 		applyTheme()
 	}
 
-	private fun onPermissionsGranted() = sessionRepository.state
+	/** The connection check got an answer from the server. */
+	fun onServerReached() {
+		showSplash()
+		lifecycleScope.launch {
+			if (!sessionRestored) {
+				sessionRestored = true
+				withContext(Dispatchers.IO) { sessionRepository.restoreSession(destroyOnly = false) }
+			}
+			openSession()
+		}
+	}
+
+	/** "Change server" on the connection check. */
+	fun changeServer() {
+		sessionRestored = true
+		sessionRepository.destroyCurrentSession()
+		openSession(selectServer = true)
+	}
+
+	private fun openSession(selectServer: Boolean = false) = sessionRepository.state
 		.flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED)
 		.filter { it == SessionRepositoryState.READY }
 		.map { sessionRepository.currentSession.value }
@@ -139,11 +175,22 @@ class StartupActivity : FragmentActivity() {
 				// Clear audio queue in case left over from last run
 				mediaManager.clearAudioQueue()
 
-				val server = startupViewModel.getLastServer()
-				if (server != null) showServer(server.id)
-				else showServerSelection()
+				val server = if (selectServer) null else startupViewModel.getLastServer() ?: connectPresetServer()
+				// Connecting takes a while, the app may have been left in the meantime
+				lifecycle.withResumed {
+					if (server != null) showServer(server.id)
+					else showServerSelection()
+				}
 			}
 		}.launchIn(lifecycleScope)
+
+	private suspend fun connectPresetServer(): Server? {
+		val connected = withTimeoutOrNull(PRESET_SERVER_TIMEOUT) { startupViewModel.connect(null) } == true
+		if (!connected) {
+			Toast.makeText(this, getString(R.string.connection_server_failed, ServerRepository.DEFAULT_SERVER), Toast.LENGTH_LONG).show()
+		}
+		return startupViewModel.getLastServer()
+	}
 
 	private suspend fun openNextActivity() {
 		val itemId = when {
@@ -212,6 +259,10 @@ class StartupActivity : FragmentActivity() {
 		supportFragmentManager.commit {
 			replace<SplashFragment>(R.id.content_view)
 		}
+	}
+
+	private fun showConnectionCheck() = supportFragmentManager.commit {
+		replace<ConnectionCheckFragment>(R.id.content_view)
 	}
 
 	private fun showServer(id: UUID) = supportFragmentManager.commit {

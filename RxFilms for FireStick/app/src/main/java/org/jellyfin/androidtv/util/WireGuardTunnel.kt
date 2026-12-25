@@ -11,7 +11,6 @@ import androidx.core.content.getSystemService
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 /**
@@ -24,8 +23,7 @@ object WireGuardTunnel {
 	private const val PACKAGE = "com.wireguard.android"
 	private const val RECEIVER = "$PACKAGE.model.TunnelManager\$IntentReceiver"
 	private const val TUNNEL = "rxfilms"
-	private const val CONNECT_TIMEOUT_MS = 5_000L
-	private const val CONNECT_POLL_MS = 200L
+	private const val RESTART_DELAY_MS = 1_000L
 
 	private var lastEnabled: Boolean? = null
 
@@ -45,15 +43,19 @@ object WireGuardTunnel {
 		)
 	}
 
-	/** Waits for the VPN so the first server request doesn't fail, then carries on either way. */
-	suspend fun awaitConnected(context: Context) {
-		if (!canControl(context)) return
+	/** For "Try again": a tunnel that is up but dead only recovers by going down first. */
+	suspend fun restart(context: Context) {
+		setEnabled(context, false)
+		delay(RESTART_DELAY_MS)
+		setEnabled(context, true)
+	}
 
-		val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
-			while (!isVpnActive(context)) delay(CONNECT_POLL_MS)
-			true
-		}
-		Timber.i("WireGuard: connected=${connected == true}")
+	/** Opens the WireGuard app, false when it has no screen to open. */
+	fun openApp(context: Context): Boolean {
+		val intent = context.packageManager.getLeanbackLaunchIntentForPackage(PACKAGE)
+			?: context.packageManager.getLaunchIntentForPackage(PACKAGE)
+			?: return false
+		return runCatching { context.startActivity(intent) }.isSuccess
 	}
 
 	// shortcut: also drops the tunnel for background audio and external players, keep it up during playback if those get used on a VPN TV.
@@ -62,10 +64,10 @@ object WireGuardTunnel {
 		override fun onStop(owner: LifecycleOwner) = setEnabled(context, false)
 	}
 
-	private fun canControl(context: Context) =
+	fun canControl(context: Context) =
 		ContextCompat.checkSelfPermission(context, PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-	private fun isVpnActive(context: Context): Boolean {
+	fun isVpnActive(context: Context): Boolean {
 		val connectivityManager = context.getSystemService<ConnectivityManager>() ?: return false
 		// A VPN that only routes the server is not the active network, so look through all of them
 		return connectivityManager.allNetworks.any { network ->

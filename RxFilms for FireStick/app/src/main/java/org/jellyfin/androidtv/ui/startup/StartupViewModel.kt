@@ -6,11 +6,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jellyfin.androidtv.auth.model.AuthenticationSortBy
 import org.jellyfin.androidtv.auth.model.AutomaticAuthenticateMethod
+import org.jellyfin.androidtv.auth.model.ConnectedState
+import org.jellyfin.androidtv.auth.model.ConnectingState
 import org.jellyfin.androidtv.auth.model.LoginState
 import org.jellyfin.androidtv.auth.model.PrivateUser
 import org.jellyfin.androidtv.auth.model.Server
@@ -19,6 +22,7 @@ import org.jellyfin.androidtv.auth.repository.AuthenticationRepository
 import org.jellyfin.androidtv.auth.repository.ServerRepository
 import org.jellyfin.androidtv.auth.repository.ServerUserRepository
 import org.jellyfin.androidtv.auth.store.AuthenticationPreferences
+import org.jellyfin.sdk.model.serializer.toUUIDOrNull
 import java.util.UUID
 
 class StartupViewModel(
@@ -89,6 +93,18 @@ class StartupViewModel(
 		serverRepository.loadStoredServers()
 		return serverRepository.storedServers.value.maxByOrNull { it.dateLastAccessed }
 	}
+
+	/** The server the app is about to use, null on a new install. */
+	suspend fun getStartupServer(): Server? {
+		val lastServer = getLastServer()
+		val sessionServerId = authenticationPreferences[AuthenticationPreferences.lastServerId].toUUIDOrNull()
+		return sessionServerId?.let(::getServer) ?: lastServer
+	}
+
+	/** Asks [server] for a real answer; without one, connects to and saves the preset server. */
+	suspend fun connect(server: Server?): Boolean =
+		if (server != null) serverRepository.updateServer(server, force = true)
+		else serverRepository.addServer(ServerRepository.DEFAULT_SERVER).first { it !is ConnectingState } is ConnectedState
 
 	suspend fun updateServer(server: Server): Boolean = serverRepository.updateServer(server)
 }
