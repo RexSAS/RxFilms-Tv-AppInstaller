@@ -44,7 +44,7 @@ test('a profile without password signs in directly', async () => {
 });
 
 test('a profile the server refuses says why and never opens another page', async () => {
-	for (const [status, message] of [[401, /has a password/], [403, /blocks Anna/], [500, /server error 500/]]) {
+	for (const [status, message] of [[401, /refused Anna/], [403, /blocks Anna/], [500, /server error 500/]]) {
 		const result = await pickProfile('secret', status);
 		assert.match(result.shown, message);
 		assert.strictEqual(result.passwordAsked, false);

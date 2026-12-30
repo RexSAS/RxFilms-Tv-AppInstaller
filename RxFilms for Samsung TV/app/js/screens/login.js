@@ -86,7 +86,7 @@ function LoginScreen() {
 			Api.setSession(result.AccessToken, result.User.Id);
 			App.reset(HomeScreen());
 		}, function (error) {
-			if (error.status === 401) return UI.toast(name + ' has a password on the server (401). Remove it in Jellyfin');
+			if (error.status === 401) return UI.toast('The server refused ' + name + ' without a password (401)');
 			// 403: the account is disabled, or not allowed from this network, on this device, now, or in one more session.
 			if (error.status === 403) return UI.toast('The server blocks ' + name + ' on this TV (403). Check the user\'s settings in Jellyfin');
 			UI.toast('Sign in failed: ' + (error.status ? 'server error ' + error.status : 'server not reachable'));

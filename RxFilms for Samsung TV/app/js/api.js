@@ -64,7 +64,8 @@ var Api = {
 
 	request: function (method, path, params, body, server) {
 		var self = this;
-		return fetch((server || this.server) + path + query(params), {
+		var target = path + query(params);
+		return fetch((server || this.server) + target, {
 			method: method,
 			headers: { 'Authorization': this.authHeader(), 'Content-Type': 'application/json' },
 			body: body ? JSON.stringify(body) : undefined
@@ -75,6 +76,12 @@ var Api = {
 				var error = new Error(method + ' ' + path + ' failed: ' + response.status);
 				error.status = response.status;
 				throw error;
+			}
+			// A redirect (http to https) works for GET, but the browser turns a redirected POST into a GET and signing in
+			// fails with 401. Keep the address the server really answers on; an address saved earlier is corrected too.
+			if (!server && response.redirected && response.url.slice(-target.length) === target) {
+				self.server = response.url.slice(0, -target.length);
+				store('server', self.server);
 			}
 			return response.text().then(function (text) { return text ? JSON.parse(text) : null; });
 		});
