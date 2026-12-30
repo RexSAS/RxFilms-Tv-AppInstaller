@@ -60,4 +60,5 @@ test('direct play unless another audio track is wanted', () => {
 test('time format', () => {
 	assert.strictEqual(Logic.formatTime(65), '1:05');
 	assert.strictEqual(Logic.formatTime(3725), '1:02:05');
+	assert.strictEqual(Logic.clockTime(new Date(2026, 0, 1, 22, 5)), '22:05');
 });

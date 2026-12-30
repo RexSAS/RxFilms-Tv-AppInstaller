@@ -106,6 +106,9 @@ var Logic = (function () {
 		return h > 0 ? h + ':' + pad2(m) + ':' + pad2(s) : m + ':' + pad2(s);
 	}
 
+	/** Time of day, e.g. 22:05. */
+	function clockTime(date) { return date.getHours() + ':' + pad2(date.getMinutes()); }
+
 	/**
 	 * The TV's player always plays the file's default audio track, so another track needs the server to remux.
 	 */
@@ -136,6 +139,7 @@ var Logic = (function () {
 		topTen: topTen,
 		pickNearest: pickNearest,
 		formatTime: formatTime,
+		clockTime: clockTime,
 		needsRemux: needsRemux,
 		streamFor: streamFor
 	};

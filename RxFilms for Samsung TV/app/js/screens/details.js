@@ -9,6 +9,8 @@ function DetailsScreen(id) {
 	var item = null;
 	var buttons = null;
 	var episodesRow = null;
+	var ends = h('span');
+	var playing = null; // what the first button plays, for the end time
 
 	function button(label, action) { return focusable(h('div', 'button', label), action); }
 
@@ -32,6 +34,7 @@ function DetailsScreen(id) {
 		if (item.ProductionYear) meta.appendChild(h('span', null, item.ProductionYear));
 		if (item.CommunityRating) meta.appendChild(h('span', 'gold', '★ ' + item.CommunityRating.toFixed(1)));
 		if (item.RunTimeTicks) meta.appendChild(h('span', null, Math.round(item.RunTimeTicks / 6e8) + ' min'));
+		meta.appendChild(ends);
 		if (item.OfficialRating) meta.appendChild(h('span', 'badge', item.OfficialRating));
 		if (item.Genres && item.Genres.length) meta.appendChild(h('span', null, item.Genres.slice(0, 3).join(', ')));
 		info.appendChild(meta);
@@ -49,13 +52,27 @@ function DetailsScreen(id) {
 		Nav.focusFirst(buttons);
 	}
 
+	function resumeSeconds(video) { return (video.UserData && video.UserData.PlaybackPositionTicks || 0) / 1e7; }
+
+	/** When the title would end if its first button were pressed now. */
+	function updateEnds() {
+		var left = playing && playing.RunTimeTicks ? playing.RunTimeTicks / 1e7 - resumeSeconds(playing) : 0;
+		ends.style.display = left > 0 ? '' : 'none';
+		ends.textContent = 'ends: ' + Logic.clockTime(new Date(Date.now() + left * 1000));
+	}
+	var endsTimer = setInterval(updateEnds, 10000);
+
 	function renderButtons() {
 		var hadFocus = buttons.contains(Nav.current);
 		buttons.innerHTML = '';
 		var data = item.UserData || {};
-		var position = (data.PlaybackPositionTicks || 0) / 1e7;
+		var position = resumeSeconds(item);
 		if (item.Type === 'Series') {
 			buttons.appendChild(button('Play', playSeries));
+			nextEpisode().then(function (episode) {
+				playing = episode;
+				updateEnds();
+			}).catch(function () {});
 		} else if (position > 0) {
 			buttons.appendChild(button('Resume from ' + Logic.formatTime(position), function () { App.play(item, position); }));
 			buttons.appendChild(button('Play from start', function () { App.play(item, 0); }));
@@ -71,17 +88,22 @@ function DetailsScreen(id) {
 		if (item.Type === 'Episode' && item.SeriesId) {
 			buttons.appendChild(button('Go to series', function () { App.push(DetailsScreen(item.SeriesId)); }));
 		}
+		if (item.Type !== 'Series') playing = item;
+		updateEnds();
 		if (hadFocus) Nav.focus(buttons.firstChild);
 	}
 
 	// Next up episode, or the very first one.
-	function playSeries() {
-		Api.nextUp(item.Id).then(function (next) {
+	function nextEpisode() {
+		return Api.nextUp(item.Id).then(function (next) {
 			return next.length ? next : Api.episodes(item.Id, { limit: 1 });
-		}).then(function (episodes) {
-			var episode = episodes[0];
+		}).then(function (episodes) { return episodes[0]; });
+	}
+
+	function playSeries() {
+		nextEpisode().then(function (episode) {
 			if (!episode) return UI.toast('No episodes');
-			App.play(episode, (episode.UserData && episode.UserData.PlaybackPositionTicks || 0) / 1e7);
+			App.play(episode, resumeSeconds(episode));
 		});
 	}
 
@@ -109,7 +131,7 @@ function DetailsScreen(id) {
 				return Api.episodes(item.Id, { seasonId: season.Id });
 			}, function (episode) {
 				var card = UI.itemCard(episode, true, function () {
-					App.play(episode, (episode.UserData && episode.UserData.PlaybackPositionTicks || 0) / 1e7);
+					App.play(episode, resumeSeconds(episode));
 				});
 				card.querySelector('.title').textContent = UI.episodeLabel(episode);
 				var subtitle = card.querySelector('.subtitle');
@@ -144,6 +166,7 @@ function DetailsScreen(id) {
 			Backdrop.show(UI.backdropUrl(item));
 			refresh();
 			if (episodesRow) episodesRow.reload();
-		}
+		},
+		destroy: function () { clearInterval(endsTimer); }
 	};
 }
