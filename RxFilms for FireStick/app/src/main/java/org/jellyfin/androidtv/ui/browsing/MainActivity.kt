@@ -62,8 +62,6 @@ class MainActivity : FragmentActivity() {
 
 		if (!validateAuthentication()) return
 
-		lifecycleScope.launch { AppUpdater.check(this@MainActivity) }
-
 		interactionTrackerViewModel.keepScreenOn.flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED)
 			.onEach { keepScreenOn ->
 				if (keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

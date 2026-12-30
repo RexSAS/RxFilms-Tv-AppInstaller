@@ -4,8 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import org.jellyfin.androidtv.auth.model.ApiClientErrorLoginState
 import org.jellyfin.androidtv.auth.model.AuthenticateMethod
 import org.jellyfin.androidtv.auth.model.AuthenticatedState
@@ -71,14 +71,19 @@ class AuthenticationRepositoryImpl(
 		Timber.i("Authenticating user ${user.id}")
 
 		// Automatic logic is disabled when the always authenticate preference is enabled
-		if (authenticationPreferences[AuthenticationPreferences.alwaysAuthenticate]) return flowOf(RequireSignInState)
+		if (authenticationPreferences[AuthenticationPreferences.alwaysAuthenticate]) return authenticateWithoutPassword(server, user)
 
 		val authStoreUser = authenticationStore.getUser(server.id, user.id)
 		// Try login with access token
 		return if (authStoreUser?.accessToken != null) authenticateToken(server, user.withToken(authStoreUser.accessToken))
-		// Require login
-		else flowOf(RequireSignInState)
+		else authenticateWithoutPassword(server, user)
 	}
+
+	// Jellyfin always reports hasPassword as true now, so only an empty sign in tells whether a password is needed
+	private fun authenticateWithoutPassword(server: Server, user: User): Flow<LoginState> =
+		authenticateCredential(server, user.name, "").map { state ->
+			if (state is ApiClientErrorLoginState) RequireSignInState else state
+		}
 
 	private fun authenticateCredential(server: Server, username: String, password: String) = flow {
 		val api = jellyfin.createApi(server.address, deviceInfo = defaultDeviceInfo.forUser(username))

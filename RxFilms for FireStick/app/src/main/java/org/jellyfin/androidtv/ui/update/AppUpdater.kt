@@ -19,6 +19,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,6 +31,7 @@ import timber.log.Timber
 import java.io.File
 import java.net.URL
 import kotlin.coroutines.coroutineContext
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Installs the newest RxFilms TV APK from the GitHub release page. Updates are required: while a newer release
@@ -38,24 +40,34 @@ import kotlin.coroutines.coroutineContext
 object AppUpdater {
 	private const val LATEST_RELEASE = "https://api.github.com/repos/RexSAS/RxFilms-Tv-AppInstaller/releases/latest"
 	private const val TV_ASSET_PREFIX = "rxfilms-tv"
+	private const val CHECK_TIMEOUT_MILLIS = 5_000
+	private val RETRY_DELAY = 5.seconds
 
-	// Check once per app run. [pendingUrl]: accepted, waiting for the install permission.
+	// [pendingUrl]: accepted, waiting for the install permission.
 	// [downloaded]: handed to the installer; if the app comes back, that install didn't happen.
-	private var offered = false
 	private var pendingUrl: String? = null
 	private var downloaded: File? = null
 	private var screen: UpdateScreen? = null
 
-	/** At startup once per run; [manual] ("Check for updates" in Settings) also reports when there's nothing new. */
-	suspend fun <T> check(activity: T, manual: Boolean = false) where T : Activity, T : LifecycleOwner {
-		val tell = { message: String -> if (manual) Toast.makeText(activity, message, Toast.LENGTH_LONG).show() }
+	/**
+	 * At every start, before the login; [manual] ("Check for updates" in Settings) also reports when there's nothing new.
+	 * Returns true when an update now covers [activity], which then has to stay open.
+	 */
+	suspend fun <T> check(activity: T, manual: Boolean = false): Boolean where T : Activity, T : LifecycleOwner {
+		val tell = { message: String ->
+			if (manual) Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+			false
+		}
 		// Debug builds have their own package and "dev" versions; only release builds can update themselves.
 		if (BuildConfig.DEBUG) return tell(activity.getString(R.string.update_debug_build))
-		if (offered && !manual) return
 
-		val release = withContext(Dispatchers.IO) {
-			runCatching { JSONObject(URL(LATEST_RELEASE).readText()) }.onFailure { Timber.w(it, "Update check failed") }.getOrNull()
-		} ?: return tell(activity.getString(R.string.update_check_failed))
+		var release = latestRelease()
+		// At startup the network or the tunnel may still be connecting
+		while (release == null && !manual) {
+			delay(RETRY_DELAY)
+			release = latestRelease()
+		}
+		if (release == null) return tell(activity.getString(R.string.update_check_failed))
 		val latest = release.optString("tag_name").removePrefix("v")
 		if (!isNewerVersion(latest, BuildConfig.VERSION_NAME)) {
 			return tell(activity.getString(R.string.update_up_to_date, BuildConfig.VERSION_NAME))
@@ -63,9 +75,10 @@ object AppUpdater {
 		val assets = release.getJSONArray("assets")
 		val url = (0 until assets.length()).map(assets::getJSONObject)
 			.firstOrNull { it.getString("name").startsWith(TV_ASSET_PREFIX) && it.getString("name").endsWith(".apk") }
-			?.getString("browser_download_url") ?: return
-		if (activity.isFinishing || (offered && !manual)) return
-		offered = true
+			?.getString("browser_download_url") ?: return false
+		if (activity.isFinishing) return false
+		// [resume] already continued an accepted update here
+		if (!manual && screen?.activity == activity) return true
 
 		AlertDialog.Builder(activity)
 			.setTitle(R.string.update_available_title)
@@ -73,6 +86,17 @@ object AppUpdater {
 			.setPositiveButton(R.string.update_install) { _, _ -> activity.lifecycleScope.launch { install(activity, url) } }
 			.setCancelable(false)
 			.show()
+		return true
+	}
+
+	private suspend fun latestRelease(): JSONObject? = withContext(Dispatchers.IO) {
+		runCatching {
+			val connection = URL(LATEST_RELEASE).openConnection().apply {
+				connectTimeout = CHECK_TIMEOUT_MILLIS
+				readTimeout = CHECK_TIMEOUT_MILLIS
+			}
+			JSONObject(connection.getInputStream().bufferedReader().use { it.readText() })
+		}.onFailure { Timber.w(it, "Update check failed") }.getOrNull()
 	}
 
 	/** Called from onResume: continue after the install permission, or offer the installer again if it was left. */

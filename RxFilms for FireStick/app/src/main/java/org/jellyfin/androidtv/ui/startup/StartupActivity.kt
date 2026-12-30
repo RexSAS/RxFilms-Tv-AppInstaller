@@ -18,7 +18,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import androidx.work.WorkManager
 import androidx.work.await
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -49,6 +51,7 @@ import org.jellyfin.androidtv.ui.startup.fragment.SelectServerFragment
 import org.jellyfin.androidtv.ui.startup.fragment.ServerFragment
 import org.jellyfin.androidtv.ui.startup.fragment.SplashFragment
 import org.jellyfin.androidtv.ui.startup.fragment.StartupToolbarFragment
+import org.jellyfin.androidtv.ui.update.AppUpdater
 import org.jellyfin.androidtv.util.WireGuardTunnel
 import org.jellyfin.androidtv.util.applyTheme
 import org.jellyfin.androidtv.util.createBundle
@@ -68,6 +71,7 @@ class StartupActivity : FragmentActivity() {
 		const val EXTRA_HIDE_SPLASH = "HideSplash"
 
 		private val PRESET_SERVER_TIMEOUT = 20.seconds
+		private val UPDATE_CHECK_TIMEOUT = 5.seconds
 
 		// Once per app run: restoring again after "switch user" would sign the last user straight back in
 		private var sessionRestored = false
@@ -84,6 +88,7 @@ class StartupActivity : FragmentActivity() {
 	private val socketListener: SocketHandler by inject()
 
 	private lateinit var binding: ActivityStartupBinding
+	private lateinit var updateCheck: Deferred<Boolean>
 
 	private val networkPermissionsRequester = registerForActivityResult(
 		ActivityResultContracts.RequestMultiplePermissions()
@@ -117,6 +122,8 @@ class StartupActivity : FragmentActivity() {
 
 		if (!intent.getBooleanExtra(EXTRA_HIDE_SPLASH, false)) showSplash()
 
+		updateCheck = lifecycleScope.async { AppUpdater.check(this@StartupActivity) }
+
 		requestPermissions()
 	}
 
@@ -131,6 +138,8 @@ class StartupActivity : FragmentActivity() {
 
 	override fun onResume() {
 		super.onResume()
+
+		AppUpdater.resume(this)
 
 		applyTheme()
 	}
@@ -193,6 +202,9 @@ class StartupActivity : FragmentActivity() {
 	}
 
 	private suspend fun openNextActivity() {
+		// Opening the home closes this screen and the update dialog with it. Without an answer the start goes on.
+		if (withTimeoutOrNull(UPDATE_CHECK_TIMEOUT) { updateCheck.await() } == true) return
+
 		val itemId = when {
 			intent.action == Intent.ACTION_VIEW && intent.data != null -> intent.data.toString()
 			else -> intent.getStringExtra(EXTRA_ITEM_ID)
