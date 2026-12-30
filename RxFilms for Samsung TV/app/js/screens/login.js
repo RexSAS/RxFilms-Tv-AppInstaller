@@ -67,15 +67,20 @@ function LoginScreen() {
 
 	function pickUser(user) {
 		var token = Api.savedTokens()[user.Id];
-		if (!token) return user.HasPassword ? passwordStep(user.Name, true) : signIn(user.Name, '');
+		if (!token) return signInWithoutPassword(user.Name);
 		Api.setSession(token, user.Id);
 		// A revoked token (signed out from the server's dashboard) falls back to the password.
 		Api.get('/Users/Me').then(function () {
 			App.reset(HomeScreen());
 		}).catch(function () {
 			Api.setSession('', '');
-			passwordStep(user.Name, true);
+			signInWithoutPassword(user.Name);
 		});
+	}
+
+	// Jellyfin always reports HasPassword as true now, so only an empty sign in tells whether a password is needed.
+	function signInWithoutPassword(name) {
+		signIn(name, '', function () { passwordStep(name, true); });
 	}
 
 	function passwordStep(name, canGoBack) {
@@ -90,11 +95,11 @@ function LoginScreen() {
 		render(nodes);
 	}
 
-	function signIn(name, password) {
+	function signIn(name, password, onFail) {
 		Api.post('/Users/AuthenticateByName', { Username: name, Pw: password }).then(function (result) {
 			Api.setSession(result.AccessToken, result.User.Id);
 			App.reset(HomeScreen());
-		}).catch(function () { UI.toast('Wrong username or password'); });
+		}).catch(onFail || function () { UI.toast('Wrong username or password'); });
 	}
 
 	return {
