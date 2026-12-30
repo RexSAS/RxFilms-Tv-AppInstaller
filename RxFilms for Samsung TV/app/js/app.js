@@ -97,7 +97,7 @@ var App = {
 		this.reset(LoginScreen());
 	},
 
-	/** Forgets this profile on the TV: the next time it needs the password. */
+	/** Forgets this profile on the TV: the next time it signs in again. */
 	signOut: function () {
 		Api.post('/Sessions/Logout').catch(function () {}).then(function () {
 			Api.setSession('', '');

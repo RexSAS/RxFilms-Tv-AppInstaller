@@ -1,4 +1,4 @@
-// Server address → "who is watching?" at every launch → password only the first time for each profile.
+// Server address → "who is watching?" at every launch. Profiles have no password, so picking one signs in.
 function LoginScreen() {
 	var el = h('div', 'screen login');
 	var box = h('div', 'login-box');
@@ -50,8 +50,11 @@ function LoginScreen() {
 
 	function usersStep() {
 		Api.get('/Users/Public').then(function (users) {
-			// Profiles hidden from the login screen can only sign in by name.
-			if (!users.length) return passwordStep('', false);
+			if (!users.length) return render([
+				h('h1', null, 'No profiles to show'),
+				h('p', null, 'In Jellyfin, turn off "Hide this user from login screens" for each profile.'),
+				button('Try again', usersStep), button('Change server', serverStep)
+			]);
 			var list = h('div', 'users');
 			users.forEach(function (user) {
 				var card = focusable(h('div', 'user'), function () { pickUser(user); });
@@ -67,39 +70,27 @@ function LoginScreen() {
 
 	function pickUser(user) {
 		var token = Api.savedTokens()[user.Id];
-		if (!token) return signInWithoutPassword(user.Name);
+		if (!token) return signIn(user.Name);
 		Api.setSession(token, user.Id);
-		// A revoked token (signed out from the server's dashboard) falls back to the password.
+		// A revoked token (signed out from the server's dashboard) needs a new sign in.
 		Api.get('/Users/Me').then(function () {
 			App.reset(HomeScreen());
 		}).catch(function () {
 			Api.setSession('', '');
-			signInWithoutPassword(user.Name);
+			signIn(user.Name);
 		});
 	}
 
-	// Jellyfin always reports HasPassword as true now, so only an empty sign in tells whether a password is needed.
-	function signInWithoutPassword(name) {
-		signIn(name, '', function () { passwordStep(name, true); });
-	}
-
-	function passwordStep(name, canGoBack) {
-		var username = field('Username', 'text', name);
-		var password = field('Password', 'password');
-		var submit = button('Sign in', function () { signIn(username.value.trim(), password.value); });
-		(name ? password : username).setAttribute('data-autofocus', '');
-		username._submit = function () { Nav.focus(password); };
-		password._submit = submit._select;
-		var nodes = [h('h1', null, 'Sign in'), username, password, submit];
-		nodes.push(canGoBack ? button('Back', usersStep) : button('Change server', serverStep));
-		render(nodes);
-	}
-
-	function signIn(name, password, onFail) {
-		Api.post('/Users/AuthenticateByName', { Username: name, Pw: password }).then(function (result) {
+	function signIn(name) {
+		Api.post('/Users/AuthenticateByName', { Username: name, Pw: '' }).then(function (result) {
 			Api.setSession(result.AccessToken, result.User.Id);
 			App.reset(HomeScreen());
-		}).catch(onFail || function () { UI.toast('Wrong username or password'); });
+		}, function (error) {
+			if (error.status === 401) return UI.toast(name + ' has a password on the server (401). Remove it in Jellyfin');
+			// 403: the account is disabled, or not allowed from this network, on this device, now, or in one more session.
+			if (error.status === 403) return UI.toast('The server blocks ' + name + ' on this TV (403). Check the user\'s settings in Jellyfin');
+			UI.toast('Sign in failed: ' + (error.status ? 'server error ' + error.status : 'server not reachable'));
+		});
 	}
 
 	return {

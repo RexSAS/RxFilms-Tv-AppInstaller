@@ -71,7 +71,11 @@ var Api = {
 		}).then(function (response) {
 			// Token revoked or expired: back to sign in.
 			if (response.status === 401 && self.token && window.App) App.signedOut();
-			if (!response.ok) throw new Error(method + ' ' + path + ' failed: ' + response.status);
+			if (!response.ok) {
+				var error = new Error(method + ' ' + path + ' failed: ' + response.status);
+				error.status = response.status;
+				throw error;
+			}
 			return response.text().then(function (text) { return text ? JSON.parse(text) : null; });
 		});
 	},

@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 // Picks the only profile, on a server where it has the given password; returns what the app ends up showing.
-async function pickProfile(serverPassword) {
+async function pickProfile(serverPassword, refusal = 401) {
 	const buttons = [];
 	let shown = 'login';
 	const h = () => ({ style: {}, appendChild() {}, setAttribute() {} });
@@ -25,7 +25,7 @@ async function pickProfile(serverPassword) {
 			// Jellyfin reports HasPassword as true for every profile.
 			get: async () => [{ Id: '1', Name: 'Anna', HasPassword: true }],
 			post: async (url, body) => {
-				if (body.Pw !== serverPassword) throw new Error('401');
+				if (body.Pw !== serverPassword) throw Object.assign(new Error('refused'), { status: refusal });
 				return { AccessToken: 't', User: { Id: '1' } };
 			},
 		},
@@ -43,6 +43,10 @@ test('a profile without password signs in directly', async () => {
 	assert.deepStrictEqual(await pickProfile(''), { shown: 'home', passwordAsked: false });
 });
 
-test('a profile with a password asks for it, without an error', async () => {
-	assert.deepStrictEqual(await pickProfile('secret'), { shown: 'login', passwordAsked: true });
+test('a profile the server refuses says why and never opens another page', async () => {
+	for (const [status, message] of [[401, /has a password/], [403, /blocks Anna/], [500, /server error 500/]]) {
+		const result = await pickProfile('secret', status);
+		assert.match(result.shown, message);
+		assert.strictEqual(result.passwordAsked, false);
+	}
 });
