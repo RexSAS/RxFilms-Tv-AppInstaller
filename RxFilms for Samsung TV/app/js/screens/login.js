@@ -61,7 +61,7 @@ function LoginScreen() {
 				card.appendChild(h('div', 'name', user.Name));
 				list.appendChild(card);
 			});
-			render([h('h1', null, 'Who is watching?'), list, button('Change server', serverStep)]);
+			render([h('h1', null, 'Who is watching?'), list, button('Change server', serverStep), h('div', 'version', 'v' + VERSION)]);
 		}).catch(serverStep);
 	}
 

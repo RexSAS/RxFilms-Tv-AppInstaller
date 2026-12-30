@@ -12,6 +12,7 @@ async function pickProfile(serverPassword) {
 	const h = () => ({ style: {}, appendChild() {}, setAttribute() {} });
 	const context = {
 		h,
+		VERSION: '1.0.0',
 		focusable: (el, action) => { buttons.push(action); return el; },
 		Nav: { focusFirst() {} },
 		UI: { toast(text) { shown = text; } },

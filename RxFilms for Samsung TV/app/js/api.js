@@ -1,6 +1,6 @@
 // Jellyfin and Seerr HTTP clients.
-var VERSION = '1.0.0';
 var Config = window.RXFILMS_CONFIG || {};
+var VERSION = Config.version || 'dev';
 
 function query(params) {
 	var parts = [];

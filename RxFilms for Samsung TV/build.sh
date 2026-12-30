@@ -8,10 +8,10 @@ cd "$(dirname "$0")"
 
 props="$HOME/.gradle/gradle.properties"
 prop() { sed -n "s/^$1=//p" "$props" 2>/dev/null | tail -n 1 | sed 's/\\//g'; }
-printf 'window.RXFILMS_CONFIG = { seerrUrl: "%s", seerrKey: "%s" };\n' "$(prop rxfilms.seerr.url)" "$(prop rxfilms.seerr.key)" > app/config.js
+version=$(sed -n 's/.*<widget[^>]* version="\([^"]*\)".*/\1/p' app/config.xml)
+printf 'window.RXFILMS_CONFIG = { seerrUrl: "%s", seerrKey: "%s", version: "%s" };\n' "$(prop rxfilms.seerr.url)" "$(prop rxfilms.seerr.key)" "$version" > app/config.js
 
 node --test test/*.test.js
-version=$(sed -n 's/.*<widget[^>]* version="\([^"]*\)".*/\1/p' app/config.xml)
 mkdir -p dist
 rm -f "dist/RxFilms-$version.wgt"
 (cd app && zip -qr "../dist/RxFilms-$version.wgt" . -x '.*')
