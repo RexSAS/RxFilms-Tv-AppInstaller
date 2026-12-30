@@ -34,6 +34,7 @@ function PlayerScreen(item, startSeconds, sync) {
 	var el = h('div', 'screen player');
 	var video = h('video');
 	video.autoplay = !sync;
+	video.preload = 'auto'; // a SyncPlay title loads while it waits, paused, for the group
 	var top = h('div', 'osd-top');
 	top.appendChild(h('div', 'osd-title', item.Type === 'Episode' ? item.SeriesName : item.Name));
 	if (item.Type === 'Episode') top.appendChild(h('div', 'osd-subtitle', UI.episodeLabel(item)));
@@ -237,11 +238,15 @@ function PlayerScreen(item, startSeconds, sync) {
 			if (inGroup()) SyncPlay.request('Seek', { PositionTicks: Math.round(seekTarget * 1e7) });
 			else video.currentTime = seekTarget;
 			seekTarget = null;
-		}, 600);
+		}, inGroup() ? 400 : 600);
 	}
 
 	function togglePause() {
-		if (inGroup()) SyncPlay.request(video.paused ? 'Unpause' : 'Pause');
+		if (inGroup()) {
+			SyncPlay.request(video.paused ? 'Unpause' : 'Pause');
+			// Pausing here doesn't wait for the server's answer.
+			if (!video.paused) video.pause();
+		}
 		else if (video.paused) video.play();
 		else video.pause();
 		showOsd();
@@ -261,7 +266,14 @@ function PlayerScreen(item, startSeconds, sync) {
 		// Title start: hold Ready until 10 s are loaded here, capped so a slow TV can't hold the group forever.
 		clearTimeout(timers.startBuffer);
 		var left = (video.duration || Infinity) - video.currentTime;
-		if (Date.now() < state.syncStartBy && bufferedAhead() < Math.min(START_BUFFER, left - 0.5)) {
+		var ahead = bufferedAhead();
+		if (ahead !== state.ahead) {
+			state.ahead = ahead;
+			state.aheadSince = Date.now();
+		}
+		// Some players stop loading earlier, or don't say how much they have: 2 s without progress is all there is.
+		var loading = Date.now() - state.aheadSince < 2000;
+		if (loading && Date.now() < state.syncStartBy && ahead < Math.min(START_BUFFER, left - 0.5)) {
 			timers.startBuffer = setTimeout(syncReady, 250);
 			return;
 		}
@@ -274,6 +286,32 @@ function PlayerScreen(item, startSeconds, sync) {
 			spinner.style.display = '';
 		}
 	}
+
+	/** Keeps a playing group member where the group is: a small gap by playing slightly faster or slower, a big one by a jump. */
+	function followGroup() {
+		var start = state.groupStart;
+		if (!start || !inGroup() || video.paused || video.seeking || state.syncWaiting || video.readyState < 3) return;
+		var now = Date.now();
+		if (now < start.when + 700) return;
+		var behind = start.position + (now - start.when) / 1000 - video.currentTime;
+		if (!start.measured) {
+			start.measured = true;
+			if (Math.abs(behind) < 1.5) SyncPlay.startLag = Math.max(0, Math.min(1.5, start.lead + behind));
+		}
+		if (Math.abs(behind) > 1.5) {
+			if (now - (state.jumpedAt || 0) < 10000) return;
+			state.jumpedAt = now;
+			video.playbackRate = 1;
+			video.currentTime += behind + 0.3;
+			return;
+		}
+		// Correct from 80 ms on, until within 30 ms.
+		var gap = Math.abs(behind);
+		if (gap < 0.03 || (gap < 0.08 && video.playbackRate === 1)) {
+			if (video.playbackRate !== 1) video.playbackRate = 1;
+		} else video.playbackRate = 1 + Math.max(-0.1, Math.min(0.1, behind));
+	}
+	if (sync) timers.follow = setInterval(followGroup, 300);
 
 	video.addEventListener('loadedmetadata', function () {
 		if (pendingSeek > 0) video.currentTime = pendingSeek;
@@ -292,8 +330,13 @@ function PlayerScreen(item, startSeconds, sync) {
 	video.addEventListener('waiting', function () {
 		spinner.style.display = '';
 		if (!inGroup() || state.syncWaiting) return;
-		state.syncWaiting = true;
-		SyncPlay.report('Buffering', video.currentTime, !video.paused);
+		// Buffering pauses the whole group: not for a hiccup of less than a second, this TV catches up by itself.
+		clearTimeout(timers.stall);
+		timers.stall = setTimeout(function () {
+			if (!inGroup() || state.syncWaiting || video.paused || video.readyState >= 3) return;
+			state.syncWaiting = true;
+			SyncPlay.report('Buffering', video.currentTime, true);
+		}, 1000);
 	});
 	video.addEventListener('pause', function () {
 		if (!state.reported) return;
@@ -336,11 +379,16 @@ function PlayerScreen(item, startSeconds, sync) {
 			command: function (type, position, when) {
 				clearTimeout(timers.command);
 				var delay = when - Date.now();
+				state.groupStart = null;
+				video.playbackRate = 1;
 				if (type === 'Unpause') {
 					// Late: start further in, where the others already are.
 					var target = position + Math.max(0, -delay) / 1000;
-					if (Math.abs(video.currentTime - target) > 0.5) video.currentTime = target;
-					timers.command = setTimeout(function () { video.play(); }, Math.max(0, delay));
+					if (Math.abs(video.currentTime - target) > 1.5) video.currentTime = target;
+					// play() is called early by the time this TV needs to get going; followGroup corrects the rest.
+					var lead = Math.max(0, Math.min(SyncPlay.startLag, delay / 1000));
+					state.groupStart = { position: position, when: when, lead: lead };
+					timers.command = setTimeout(function () { video.play(); }, Math.max(0, delay - lead * 1000));
 				} else if (type === 'Pause') {
 					timers.command = setTimeout(function () {
 						video.pause();
