@@ -90,8 +90,7 @@ function HomeScreen() {
 	}).catch(function () {});
 
 	function tick() {
-		var now = new Date();
-		clock.textContent = now.getHours() + ':' + (now.getMinutes() < 10 ? '0' : '') + now.getMinutes();
+		clock.textContent = Logic.clockTime(new Date());
 	}
 	tick();
 	var clockTimer = setInterval(tick, 10000);

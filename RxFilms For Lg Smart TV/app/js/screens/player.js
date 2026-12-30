@@ -41,11 +41,12 @@ function PlayerScreen(item, startSeconds, sync) {
 	var osd = h('div', 'osd');
 	var bar = h('div', 'osd-bar');
 	var fill = h('div', 'osd-fill');
+	var ends = h('div', 'osd-ends');
 	var times = h('div', 'osd-times');
 	var hint = h('div', 'osd-hint', 'OK pause  ·  ◀ ▶ seek  ·  ▲ audio, subtitles & picture  ·  Back stop');
 	var spinner = h('div', 'spinner', 'Loading…');
 	bar.appendChild(fill);
-	[bar, times, hint].forEach(function (node) { osd.appendChild(node); });
+	[bar, ends, times, hint].forEach(function (node) { osd.appendChild(node); });
 	[video, top, osd, spinner].forEach(function (node) { el.appendChild(node); });
 
 	var duration = item.RunTimeTicks ? item.RunTimeTicks / 1e7 : 0;
@@ -211,7 +212,11 @@ function PlayerScreen(item, startSeconds, sync) {
 		var total = duration || video.duration || 0;
 		fill.style.width = total ? Math.min(100, position / total * 100) + '%' : '0';
 		times.textContent = Logic.formatTime(position) + ' / ' + Logic.formatTime(total);
+		ends.textContent = total ? 'ends: ' + Logic.clockTime(new Date(Date.now() + (total - position) * 1000)) : '';
 	}
+
+	// While paused the end time keeps moving, but the video sends no timeupdate.
+	timers.ends = setInterval(function () { if (video.paused) updateOsd(); }, 10000);
 
 	function showOsd() {
 		updateOsd();
@@ -365,7 +370,11 @@ function PlayerScreen(item, startSeconds, sync) {
 				case Keys.ENTER: case Keys.PLAY: case Keys.PAUSE: togglePause(); return true;
 				case Keys.LEFT: case Keys.RW: seek(-SEEK_BACK); return true;
 				case Keys.RIGHT: case Keys.FF: seek(SEEK_FORWARD); return true;
-				case Keys.UP: trackMenu(); return true;
+				case Keys.UP:
+					// First press shows the controls while the film goes on, the next one opens the menu; holding the key doesn't.
+					if (!el.classList.contains('osd-shown')) showOsd();
+					else if (!e.repeat) trackMenu();
+					return true;
 				case Keys.DOWN: showOsd(); return true;
 				case Keys.STOP: App.back(); return true;
 				default: return false;
