@@ -347,6 +347,7 @@ h1, h2, h3, p { margin: 0; font-weight: 600; }
 .login-logo { display: block; width: 504px; margin: 0 auto 60px; }
 .login h1 { margin-bottom: 48px; font-size: 48px; }
 .users { margin-bottom: 40px; }
+.version { position: fixed; right: 48px; bottom: 32px; font-size: 20px; opacity: 0.3; }
 .user {
 	display: inline-block;
 	vertical-align: top;
